@@ -581,7 +581,10 @@ class CameraController(
         keepOriginalCopy: Boolean,
         shutterSoundEnabled: Boolean,
     ) {
-        val capture = imageCapture ?: return
+        val capture = imageCapture ?: run {
+            onPhotoSaved(null, false, "La cámara aún no está lista")
+            return
+        }
         if (shutterSoundEnabled) {
             runCatching { shutterSound?.play(MediaActionSound.SHUTTER_CLICK) }
         }

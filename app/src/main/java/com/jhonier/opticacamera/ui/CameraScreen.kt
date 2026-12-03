@@ -210,6 +210,29 @@ fun CameraScreen(
         label = "shutterFlash"
     )
 
+    // Brillo de pantalla al máximo mientras dura el flash de pantalla (selfie) o la linterna frontal
+    val screenLightOn = state.isScreenFlashActive || (state.isScreenTorchActive && !state.lensFacingBack)
+    DisposableEffect(screenLightOn) {
+        val window = (generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+            .firstOrNull { it is android.app.Activity } as? android.app.Activity)?.window
+        val previousBrightness = window?.attributes?.screenBrightness
+        if (screenLightOn && window != null) {
+            window.attributes = window.attributes.also { it.screenBrightness = 1f }
+        }
+        onDispose {
+            if (screenLightOn && window != null && previousBrightness != null) {
+                window.attributes = window.attributes.also { it.screenBrightness = previousBrightness }
+            }
+        }
+    }
+
+    // Fundido del destello blanco de pantalla: entra rápido, sale suave
+    val screenFlashAlpha by animateFloatAsState(
+        targetValue = if (state.isScreenFlashActive) 1f else 0f,
+        animationSpec = tween(durationMillis = if (state.isScreenFlashActive) 120 else 250),
+        label = "screenFlash"
+    )
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -224,12 +247,21 @@ fun CameraScreen(
             )
         }
 
-        if (state.isScreenFlashActive) {
+        if (screenFlashAlpha > 0.01f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.White)
                     .zIndex(200f)
+                    .alpha(screenFlashAlpha)
+                    .background(Color.White)
+                    // Evita toques accidentales (doble disparo, cambiar de cámara) durante el destello
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent().changes.forEach { it.consume() }
+                            }
+                        }
+                    }
             )
         }
 

@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.SystemClock
 import androidx.camera.view.PreviewView
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LifecycleOwner
@@ -33,9 +34,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
@@ -499,7 +502,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val needsScreenFlash = isFront && s.flashMode != FlashMode.OFF
 
         viewModelScope.launch {
+            val flashStartedAt = SystemClock.elapsedRealtime()
             if (needsScreenFlash) {
+                // 1) Encender la pantalla (blanco + brillo máximo) y dar tiempo a que el sensor
+                //    adapte la exposición a la luz de la pantalla antes de disparar.
                 _uiState.update {
                     it.copy(
                         isScreenFlashActive = true,
@@ -507,7 +513,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                         shutterFlashTick = it.shutterFlashTick + 1
                     )
                 }
-                delay(180L)
+                delay(SCREEN_FLASH_WARMUP_MS)
             } else {
                 _uiState.update {
                     it.copy(
@@ -526,7 +532,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             )
 
             if (needsScreenFlash) {
-                delay(250L)
+                // 2) Mantener el destello hasta que la foto termine de guardarse (con tope de seguridad)
+                withTimeoutOrNull(SCREEN_FLASH_MAX_WAIT_MS) {
+                    _uiState.first { !it.isCapturingPhoto }
+                }
+                // 3) Duración mínima total del destello, como en la cámara de Instagram
+                val elapsed = SystemClock.elapsedRealtime() - flashStartedAt
+                if (elapsed < SCREEN_FLASH_MIN_TOTAL_MS) {
+                    delay(SCREEN_FLASH_MIN_TOTAL_MS - elapsed)
+                }
                 _uiState.update { it.copy(isScreenFlashActive = false) }
             }
         }
@@ -602,3 +616,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         cameraController.release()
     }
 }
+
+// --- Flash de pantalla (cámara frontal / selfie) ---
+/** Tiempo con la pantalla ya encendida antes de disparar (el sensor adapta la exposición). */
+private const val SCREEN_FLASH_WARMUP_MS = 350L
+
+/** Duración mínima total del destello blanco, desde que se pulsa el obturador. */
+private const val SCREEN_FLASH_MIN_TOTAL_MS = 1000L
+
+/** Tope de espera a que la foto termine de guardarse antes de apagar el destello igualmente. */
+private const val SCREEN_FLASH_MAX_WAIT_MS = 6000L
