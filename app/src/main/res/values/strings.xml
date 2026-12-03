@@ -1,0 +1,77 @@
+<resources>
+    <string name="app_name">Óptica</string>
+
+    <!-- Permisos -->
+    <string name="permission_camera_title">Acceso a la cámara</string>
+    <string name="permission_camera_subtitle">Óptica necesita acceso a la cámara para capturar fotos con el post-procesado original del sensor, aplicar filtros en tiempo real y grabar fotos en movimiento.</string>
+    <string name="permission_camera_button">Permitir cámara</string>
+    <string name="permission_audio_rationale">El micrófono permite grabar audio en modo Video.</string>
+
+    <!-- Modos de cámara -->
+    <string name="mode_night">Noche</string>
+    <string name="mode_portrait">Retrato</string>
+    <string name="mode_photo">Foto</string>
+    <string name="mode_video">Video</string>
+    <string name="mode_pro">Pro</string>
+
+    <!-- Controles superiores y estados -->
+    <string name="cd_flash">Flash</string>
+    <string name="cd_motion_photo">Foto en movimiento</string>
+    <string name="cd_timer">Temporizador</string>
+    <string name="cd_aspect_ratio">Relación de aspecto</string>
+    <string name="cd_grid">Cuadrícula y nivel</string>
+    <string name="cd_settings">Ajustes de sensor y cámara</string>
+    <string name="cd_filters">Filtros en tiempo real</string>
+    <string name="cd_flip_camera">Cambiar cámara</string>
+    <string name="cd_gallery">Abrir galería</string>
+    <string name="cd_shutter">Tomar foto</string>
+    <string name="cd_record_start">Iniciar grabación</string>
+    <string name="cd_record_stop">Detener grabación</string>
+    <string name="cd_record_pause">Pausar grabación</string>
+    <string name="cd_record_resume">Reanudar grabación</string>
+    <string name="cd_back">Volver</string>
+
+    <!-- Post-procesado del sensor -->
+    <string name="processing_original_isp">Original ISP</string>
+    <string name="processing_original_isp_desc">Post-procesado nativo del fabricante y sensor sin alteraciones.</string>
+    <string name="processing_pure_sensor">Sensor Puro</string>
+    <string name="processing_pure_sensor_desc">Mínimo enfoque y reducción de ruido artificial para textura orgánica.</string>
+    <string name="processing_hdr_sharp">Nítido HDR+</string>
+    <string name="processing_hdr_sharp_desc">Máxima calidad y rango dinámico optimizado por el ISP.</string>
+    <string name="processing_raw_jpeg">RAW + JPEG</string>
+    <string name="processing_raw_jpeg_desc">Captura DNG sin compresión junto al JPEG original del sensor.</string>
+
+    <!-- Filtros -->
+    <string name="filters_title">Filtros en tiempo real</string>
+    <string name="filters_customize">Personalizar</string>
+    <string name="filters_save_custom">Guardar filtro</string>
+    <string name="filters_new_name_hint">Nombre del filtro</string>
+    <string name="filters_save_action">Guardar</string>
+    <string name="filters_cancel_action">Cancelar</string>
+    <string name="filters_reset_action">Restablecer</string>
+    <string name="filters_delete_action">Eliminar</string>
+
+    <!-- Ajustes -->
+    <string name="settings_title">Motor de cámara y sensor</string>
+    <string name="settings_sensor_section">Post-procesado del sensor</string>
+    <string name="settings_keep_original">Conservar copia original del sensor</string>
+    <string name="settings_keep_original_desc">Al usar un filtro, guarda también la foto intacta con el procesado original.</string>
+    <string name="settings_composition_section">Composición y asistencia</string>
+    <string name="settings_level_indicator">Nivel de horizonte</string>
+    <string name="settings_shutter_sound">Sonido de obturador</string>
+    <string name="settings_raw_unavailable">Este sensor no expone captura DNG/RAW; se usará JPEG de máxima calidad.</string>
+
+    <!-- Galería -->
+    <string name="gallery_title">Capturas de Óptica</string>
+    <string name="gallery_empty_title">Sin capturas todavía</string>
+    <string name="gallery_empty_desc">Toma una foto, una foto en movimiento o un video para verlo aquí.</string>
+    <string name="gallery_import_picker">Abrir foto del dispositivo</string>
+    <string name="gallery_motion_badge">Movimiento</string>
+    <string name="gallery_motion_hold">Toca para reproducir</string>
+    <string name="gallery_edit_filter">Editar filtro</string>
+    <string name="gallery_save_copy">Guardar copia</string>
+    <string name="gallery_info">Información del sensor</string>
+    <string name="gallery_share">Compartir</string>
+    <string name="gallery_delete">Eliminar</string>
+    <string name="gallery_delete_confirm">¿Eliminar este archivo de la galería?</string>
+</resources>
