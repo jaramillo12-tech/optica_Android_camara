@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Reglas para Android 11 e inferior. Solo se respaldan los ajustes de la app (DataStore). -->
+<full-backup-content>
+    <include domain="file" path="datastore/" />
+</full-backup-content>
