@@ -85,14 +85,22 @@ class MediaStoreRepository(private val context: Context) {
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 ?: return@withContext null
 
-            resolver.openOutputStream(uri)?.use { out ->
-                FileInputStream(tempFile).use { input ->
-                    input.copyTo(out)
+            try {
+                val out = resolver.openOutputStream(uri)
+                    ?: throw java.io.IOException("No se pudo abrir el flujo de salida de MediaStore")
+                out.use { o ->
+                    FileInputStream(tempFile).use { input ->
+                        input.copyTo(o)
+                    }
                 }
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-                resolver.update(uri, done, null, null)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                    resolver.update(uri, done, null, null)
+                }
+            } catch (e: Exception) {
+                // Evita dejar una entrada vacía o "pendiente" huérfana en la galería
+                runCatching { resolver.delete(uri, null, null) }
+                throw e
             }
             uri
         } finally {
@@ -356,7 +364,7 @@ class MediaStoreRepository(private val context: Context) {
         if (motionLength == 0L && totalSize > 4096) {
             try {
                 context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val header = ByteArray(minOf(totalSize.toInt(), 65536))
+                    val header = ByteArray(minOf(totalSize, 65536L).toInt())
                     val read = stream.read(header)
                     if (read > 0) {
                         val headerText = String(header, 0, read, Charsets.ISO_8859_1)
@@ -414,7 +422,8 @@ class MediaStoreRepository(private val context: Context) {
                 }
             }
             dstExif.saveAttributes()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.w("MediaStoreRepository", "No se pudo copiar el EXIF original", e)
         }
     }
 
@@ -431,7 +440,8 @@ class MediaStoreRepository(private val context: Context) {
             }
             exif.setAttribute(ExifInterface.TAG_USER_COMMENT, json.toString())
             exif.saveAttributes()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.w("MediaStoreRepository", "No se pudo escribir el comentario de Óptica", e)
         }
     }
 }

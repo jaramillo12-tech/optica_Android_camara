@@ -42,8 +42,7 @@ class MotionPhotoRecorder {
     val analyzer = ImageAnalysis.Analyzer { image ->
         try {
             if (!isEnabled) {
-                image.close()
-                return@Analyzer
+                return@Analyzer // el bloque finally cierra la imagen
             }
             val bitmap = imageProxyToScaledBitmap(image)
             val frame = BufferedFrame(
@@ -74,10 +73,13 @@ class MotionPhotoRecorder {
                 }
             }
 
-            if (callbackToInvoke != null && collectedFrames != null) {
-                callbackToInvoke?.invoke(collectedFrames!!)
+            val callback = callbackToInvoke
+            val frames = collectedFrames
+            if (callback != null && frames != null) {
+                callback.invoke(frames)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.w("MotionPhotoRecorder", "Error procesando un fotograma", e)
         } finally {
             image.close()
         }

@@ -132,13 +132,14 @@ fun GalleryScreen(
         viewModel.refreshMedia()
     }
 
-    if (selectedItem != null) {
+    val currentItem = selectedItem
+    if (currentItem != null) {
         BackHandler {
             selectedItem = null
             pickedExternalUri = null
         }
         MediaDetailViewer(
-            item = selectedItem!!,
+            item = currentItem,
             isExternalImported = pickedExternalUri != null,
             allFilters = state.allFilters,
             onBack = {

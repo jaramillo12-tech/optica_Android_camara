@@ -162,12 +162,14 @@ class CameraController(
                 extFuture.addListener({
                     try {
                         extensionsManager = extFuture.get()
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        android.util.Log.w("CameraController", "Extensiones de cámara no disponibles", e)
                         extensionsManager = null
                     }
                     bindUseCasesInternal(lifecycleOwner, previewView)
                 }, ContextCompat.getMainExecutor(context))
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                android.util.Log.e("CameraController", "No se pudo inicializar la cámara", e)
             }
         }, ContextCompat.getMainExecutor(context))
     }
@@ -189,12 +191,14 @@ class CameraController(
             else -> ExtensionMode.NONE
         }
 
+        val extManager = extensionsManager
         val effectiveSelector = if (
             requestedExtMode != ExtensionMode.NONE &&
-            extensionsManager?.isExtensionAvailable(baseSelector, requestedExtMode) == true &&
+            extManager != null &&
+            extManager.isExtensionAvailable(baseSelector, requestedExtMode) &&
             currentFilter.isIdentity()
         ) {
-            extensionsManager!!.getExtensionEnabledCameraSelector(baseSelector, requestedExtMode)
+            extManager.getExtensionEnabledCameraSelector(baseSelector, requestedExtMode)
         } else {
             baseSelector
         }
