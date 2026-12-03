@@ -58,6 +58,7 @@ fun CameraSettingsSheet(
     onToggleShutterSound: (Boolean) -> Unit,
     onToggleSaveMirrored: (Boolean) -> Unit,
     onToggleSelfieSmoothing: (Boolean) -> Unit,
+    onToggleFlashRecovery: (Boolean) -> Unit,
     onSelectCaptureSpeedMode: (CaptureSpeedMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -220,6 +221,12 @@ fun CameraSettingsSheet(
                 subtitle = "Aplica un suavizado ligero a las fotos de la cámara frontal. Desactivado conserva el resultado original del sensor.",
                 checked = preferences.selfieSmoothing,
                 onCheckedChange = onToggleSelfieSmoothing,
+            )
+            SettingsSwitchRow(
+                title = "Corrección de flash",
+                subtitle = "Reduce la sobreexposición y recupera el color en fotos con flash (frontal y trasera).",
+                checked = preferences.flashRecovery,
+                onCheckedChange = onToggleFlashRecovery,
             )
 
             HorizontalDivider(

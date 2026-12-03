@@ -607,6 +607,7 @@ class CameraController(
         keepOriginalCopy: Boolean,
         shutterSoundEnabled: Boolean,
         selfieSmoothing: Boolean = false,
+        flashRecovery: Boolean = true,
     ) {
         val capture = imageCapture ?: run {
             onPhotoSaved(null, false, "La cámara aún no está lista")
@@ -649,6 +650,7 @@ class CameraController(
                                 motionFrames = null,
                                 keepOriginalCopy = keepOriginalCopy,
                                 selfieSmoothing = selfieSmoothing,
+                                flashRecovery = flashRecovery,
                             )
                             onPhotoSaved(jpegUri ?: outputFileResults.savedUri, false, null)
                         }
@@ -700,6 +702,7 @@ class CameraController(
                     motionFrames = readyFrames,
                     keepOriginalCopy = keepOriginalCopy,
                     selfieSmoothing = selfieSmoothing,
+                    flashRecovery = flashRecovery,
                 )
                 onPhotoSaved(uri, !readyFrames.isNullOrEmpty(), null)
             }
@@ -744,6 +747,7 @@ class CameraController(
         motionFrames: List<android.graphics.Bitmap>?,
         keepOriginalCopy: Boolean,
         selfieSmoothing: Boolean,
+        flashRecovery: Boolean,
     ): Uri? = withContext(Dispatchers.IO) {
         try {
             val isFiltered = !filter.isIdentity()
@@ -767,9 +771,10 @@ class CameraController(
             val shouldSmooth = isFront && selfieSmoothing
             // Solo se re-codifica cuando hay algo que aplicar; si no, se conserva el JPEG original
             // del sensor (sin pérdida de calidad y con su orientación EXIF intacta).
-            val needsReencode = hasMotion || isFiltered || shouldMirror || shouldSmooth
+            val shouldRecoverFlash = flashRecovery && flashLikelyFired(tempJpeg)
+            val needsReencode = hasMotion || isFiltered || shouldMirror || shouldSmooth || shouldRecoverFlash
             val stillBytes = if (needsReencode) {
-                prepareProcessedJpegBytes(tempJpeg, filter, shouldMirror, shouldSmooth)
+                prepareProcessedJpegBytes(tempJpeg, filter, shouldMirror, shouldSmooth, shouldRecoverFlash)
             } else {
                 tempJpeg.readBytes()
             }
@@ -806,11 +811,32 @@ class CameraController(
         }
     }
 
+    /**
+     * ¿Es probable que se haya disparado el flash? Frontal: flash de pantalla activo.
+     * Trasera: modo Encendido, o Auto si el EXIF indica que se disparó (o no dice nada).
+     */
+    private fun flashLikelyFired(jpegFile: File): Boolean {
+        if (currentLensFacing == CameraSelector.LENS_FACING_FRONT) {
+            return currentFlash != FlashMode.OFF
+        }
+        return when (currentFlash) {
+            FlashMode.ON -> true
+            FlashMode.AUTO -> {
+                val exifFlash = runCatching {
+                    ExifInterface(jpegFile.absolutePath).getAttributeInt(ExifInterface.TAG_FLASH, -1)
+                }.getOrDefault(-1)
+                exifFlash == -1 || (exifFlash and 1) == 1
+            }
+            else -> false
+        }
+    }
+
     private fun prepareProcessedJpegBytes(
         jpegFile: File,
         filter: FilterConfig,
         mirror: Boolean,
         smoothSelfie: Boolean,
+        recoverFlash: Boolean,
     ): ByteArray {
         val rawBytes = jpegFile.readBytes()
         val orientation = try {
@@ -825,6 +851,12 @@ class CameraController(
         val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size) ?: return rawBytes
         var currentBmp = ImageFilterRenderer.rotateBitmapIfNeeded(decoded, orientation)
         if (currentBmp !== decoded) decoded.recycle()
+
+        if (recoverFlash) {
+            val recovered = ImageFilterRenderer.applyFlashRecovery(currentBmp)
+            if (recovered !== currentBmp) currentBmp.recycle()
+            currentBmp = recovered
+        }
 
         if (smoothSelfie) {
             val smoothed = ImageFilterRenderer.applySelfieInstagramSmoothing(currentBmp)

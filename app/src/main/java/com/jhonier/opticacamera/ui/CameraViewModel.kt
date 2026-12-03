@@ -392,6 +392,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         cameraController.setZoomRatio(ratio)
     }
 
+    fun setFlashRecovery(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setFlashRecovery(enabled) }
+    }
+
     fun setSelfieSmoothing(enabled: Boolean) {
         viewModelScope.launch { settingsRepo.setSelfieSmoothing(enabled) }
     }
@@ -539,6 +543,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 keepOriginalCopy = s.preferences.keepOriginalCopy,
                 shutterSoundEnabled = s.preferences.shutterSoundEnabled,
                 selfieSmoothing = s.preferences.selfieSmoothing,
+                flashRecovery = s.preferences.flashRecovery,
             )
 
             if (needsScreenFlash) {

@@ -203,6 +203,66 @@ object ImageFilterRenderer {
         return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
     }
 
+    /**
+     * Recupera una foto sobreexpuesta por el flash (frontal o trasera): baja la exposición,
+     * comprime las altas luces y devuelve color. Si la foto está bien expuesta, devuelve
+     * el mismo bitmap sin tocarlo.
+     */
+    fun applyFlashRecovery(source: Bitmap): Bitmap {
+        val width = source.width
+        val height = source.height
+        if (width <= 0 || height <= 0) return source
+
+        // 1) Análisis rápido por muestreo (histograma de luma)
+        val histogram = IntArray(256)
+        val step = maxOf(1, minOf(width, height) / 160)
+        var sy = 0
+        while (sy < height) {
+            var sx = 0
+            while (sx < width) {
+                val p = source.getPixel(sx, sy)
+                val luma = (((p shr 16) and 0xFF) * 54 + ((p shr 8) and 0xFF) * 183 + (p and 0xFF) * 19) shr 8
+                histogram[luma]++
+                sx += step
+            }
+            sy += step
+        }
+        val correction = FlashRecoveryMath.buildCorrection(FlashRecoveryMath.analyzeHistogram(histogram))
+            ?: return source
+
+        // 2) Aplicación por bandas de filas para no duplicar toda la imagen en memoria
+        val lut = correction.gainLut
+        val sat = correction.saturation
+        val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val bandRows = 64
+        val buffer = IntArray(width * bandRows)
+        var top = 0
+        while (top < height) {
+            val rows = minOf(bandRows, height - top)
+            source.getPixels(buffer, 0, width, 0, top, width, rows)
+            for (i in 0 until width * rows) {
+                val p = buffer[i]
+                val a = p ushr 24
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                val luma = (r * 54 + g * 183 + b * 19) shr 8
+                val gain = lut[luma]
+                val newLuma = luma * gain
+                val rf = newLuma + (r * gain - newLuma) * sat
+                val gf = newLuma + (g * gain - newLuma) * sat
+                val bf = newLuma + (b * gain - newLuma) * sat
+                val ri = rf.toInt().coerceIn(0, 255)
+                val gi = gf.toInt().coerceIn(0, 255)
+                val bi = bf.toInt().coerceIn(0, 255)
+                buffer[i] = (a shl 24) or (ri shl 16) or (gi shl 8) or bi
+            }
+            output.setPixels(buffer, 0, width, 0, top, width, rows)
+            top += rows
+        }
+        return output
+    }
+
     fun applySelfieInstagramSmoothing(source: Bitmap): Bitmap {
         val width = source.width
         val height = source.height

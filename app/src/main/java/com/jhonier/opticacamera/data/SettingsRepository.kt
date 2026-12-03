@@ -31,6 +31,7 @@ data class UserCameraPreferences(
     val aspectRatio: AspectRatioMode = AspectRatioMode.RATIO_4_3,
     val saveMirrored: Boolean = true,
     val selfieSmoothing: Boolean = false,
+    val flashRecovery: Boolean = true,
     val captureSpeedMode: CaptureSpeedMode = CaptureSpeedMode.FAST,
     val activeFilterId: String = BuiltInFilters.ORIGINAL.id,
     val customFilters: List<FilterConfig> = emptyList(),
@@ -48,6 +49,7 @@ class SettingsRepository(private val context: Context) {
         val ASPECT_RATIO = stringPreferencesKey("aspect_ratio")
         val SAVE_MIRRORED = booleanPreferencesKey("save_mirrored")
         val SELFIE_SMOOTHING = booleanPreferencesKey("selfie_smoothing")
+        val FLASH_RECOVERY = booleanPreferencesKey("flash_recovery")
         val CAPTURE_SPEED_MODE = stringPreferencesKey("capture_speed_mode")
         val ACTIVE_FILTER_ID = stringPreferencesKey("active_filter_id")
         val CUSTOM_FILTERS_JSON = stringPreferencesKey("custom_filters_json")
@@ -72,6 +74,7 @@ class SettingsRepository(private val context: Context) {
             } ?: AspectRatioMode.RATIO_4_3,
             saveMirrored = prefs[Keys.SAVE_MIRRORED] ?: true,
             selfieSmoothing = prefs[Keys.SELFIE_SMOOTHING] ?: false,
+            flashRecovery = prefs[Keys.FLASH_RECOVERY] ?: true,
             captureSpeedMode = prefs[Keys.CAPTURE_SPEED_MODE]?.let { name ->
                 CaptureSpeedMode.entries.firstOrNull { it.name == name }
             } ?: CaptureSpeedMode.FAST,
@@ -114,6 +117,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setSelfieSmoothing(enabled: Boolean) {
         context.opticaDataStore.edit { it[Keys.SELFIE_SMOOTHING] = enabled }
+    }
+
+    suspend fun setFlashRecovery(enabled: Boolean) {
+        context.opticaDataStore.edit { it[Keys.FLASH_RECOVERY] = enabled }
     }
 
     suspend fun setCaptureSpeedMode(mode: CaptureSpeedMode) {
