@@ -25,6 +25,17 @@ class CameraModelsAndFilterTest {
     }
 
     @Test
+    fun telemetryShutterFormatIgnoresDeviceLocale() {
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale("es", "CO"))
+            assertEquals("0.5s", CameraTelemetry(exposureTimeNs = 500_000_000L).formatShutter())
+        } finally {
+            java.util.Locale.setDefault(previous)
+        }
+    }
+
+    @Test
     fun telemetryFormatsShutterSpeedAccurately() {
         assertEquals("Auto", CameraTelemetry(exposureTimeNs = null).formatShutter())
         assertEquals("1/1000s", CameraTelemetry(exposureTimeNs = 1_000_000L).formatShutter())

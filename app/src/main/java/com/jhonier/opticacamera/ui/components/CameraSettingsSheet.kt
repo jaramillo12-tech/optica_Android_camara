@@ -57,6 +57,7 @@ fun CameraSettingsSheet(
     onToggleLevelIndicator: (Boolean) -> Unit,
     onToggleShutterSound: (Boolean) -> Unit,
     onToggleSaveMirrored: (Boolean) -> Unit,
+    onToggleSelfieSmoothing: (Boolean) -> Unit,
     onSelectCaptureSpeedMode: (CaptureSpeedMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -213,6 +214,12 @@ fun CameraSettingsSheet(
                 subtitle = "Conserva la foto frontal tal y como se muestra en el visor.",
                 checked = preferences.saveMirrored,
                 onCheckedChange = onToggleSaveMirrored,
+            )
+            SettingsSwitchRow(
+                title = "Suavizado de selfie",
+                subtitle = "Aplica un suavizado ligero a las fotos de la cámara frontal. Desactivado conserva el resultado original del sensor.",
+                checked = preferences.selfieSmoothing,
+                onCheckedChange = onToggleSelfieSmoothing,
             )
 
             HorizontalDivider(

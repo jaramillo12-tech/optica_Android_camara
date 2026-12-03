@@ -142,7 +142,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 showBanner("Video guardado en galería")
                 refreshMedia()
             }
-        }
+        },
+        onCameraError = { msg -> showBanner(msg) },
     )
 
     init {
@@ -225,6 +226,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             MotionPhotoMode.AUTO -> MotionPhotoMode.ON
             MotionPhotoMode.ON -> MotionPhotoMode.OFF
         }
+        _uiState.update { it.copy(preferences = it.preferences.copy(motionPhotoMode = next)) }
         viewModelScope.launch {
             settingsRepo.setMotionPhotoMode(next)
             bindCamera(lifecycleOwner, previewView)
@@ -248,6 +250,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             AspectRatioMode.RATIO_1_1 -> AspectRatioMode.RATIO_FULL
             AspectRatioMode.RATIO_FULL -> AspectRatioMode.RATIO_4_3
         }
+        _uiState.update { it.copy(preferences = it.preferences.copy(aspectRatio = next)) }
         viewModelScope.launch {
             settingsRepo.setAspectRatio(next)
             bindCamera(lifecycleOwner, previewView)
@@ -273,6 +276,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         lifecycleOwner: LifecycleOwner,
         previewView: PreviewView,
     ) {
+        _uiState.update { it.copy(preferences = it.preferences.copy(processingMode = mode)) }
         viewModelScope.launch {
             settingsRepo.setProcessingMode(mode)
             if (mode == SensorProcessingMode.RAW_PLUS_JPEG && !_uiState.value.telemetry.supportsRaw) {
@@ -388,11 +392,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         cameraController.setZoomRatio(ratio)
     }
 
+    fun setSelfieSmoothing(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setSelfieSmoothing(enabled) }
+    }
+
     fun setSaveMirrored(save: Boolean) {
         viewModelScope.launch { settingsRepo.setSaveMirrored(save) }
     }
 
     fun setCaptureSpeedMode(mode: CaptureSpeedMode, lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
+        _uiState.update { it.copy(preferences = it.preferences.copy(captureSpeedMode = mode)) }
         viewModelScope.launch {
             settingsRepo.setCaptureSpeedMode(mode)
             bindCamera(lifecycleOwner, previewView)
@@ -529,6 +538,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 motionPhotoActive = s.isMotionPhotoEffective && !isFront,
                 keepOriginalCopy = s.preferences.keepOriginalCopy,
                 shutterSoundEnabled = s.preferences.shutterSoundEnabled,
+                selfieSmoothing = s.preferences.selfieSmoothing,
             )
 
             if (needsScreenFlash) {
@@ -574,6 +584,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                         filterName = filter.name,
                         processingModeLabel = "Edición posterior",
                         isMotionPhoto = false,
+                        // Con filtro los píxeles ya salen rotados; sin filtro se conservan los bytes originales
+                        forceNormalOrientation = !filter.isIdentity(),
                     )
                 } finally {
                     tempIn.delete()

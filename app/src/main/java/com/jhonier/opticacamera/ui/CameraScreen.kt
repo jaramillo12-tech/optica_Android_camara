@@ -771,6 +771,7 @@ fun CameraScreen(
             onToggleLevelIndicator = { viewModel.setShowLevelIndicator(it) },
             onToggleShutterSound = { viewModel.setShutterSoundEnabled(it) },
             onToggleSaveMirrored = { viewModel.setSaveMirrored(it) },
+            onToggleSelfieSmoothing = { viewModel.setSelfieSmoothing(it) },
             onSelectCaptureSpeedMode = { viewModel.setCaptureSpeedMode(it, lifecycleOwner, previewView) },
             onDismiss = { viewModel.setSettingsSheetOpen(false) },
         )

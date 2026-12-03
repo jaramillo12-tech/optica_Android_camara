@@ -75,6 +75,7 @@ class CameraController(
     private val onGlEffectFallback: (Boolean) -> Unit,
     private val onPhotoSaved: (Uri?, Boolean, String?) -> Unit,
     private val onVideoEvent: (isRecording: Boolean, isPaused: Boolean, durationSec: Long, savedUri: Uri?, errorMsg: String?) -> Unit,
+    private val onCameraError: (String) -> Unit = {},
 ) {
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -166,7 +167,12 @@ class CameraController(
                         android.util.Log.w("CameraController", "Extensiones de cámara no disponibles", e)
                         extensionsManager = null
                     }
-                    bindUseCasesInternal(lifecycleOwner, previewView)
+                    try {
+                        bindUseCasesInternal(lifecycleOwner, previewView)
+                    } catch (e: Exception) {
+                        android.util.Log.e("CameraController", "Error enlazando los casos de uso", e)
+                        onCameraError("No se pudo iniciar la cámara")
+                    }
                 }, ContextCompat.getMainExecutor(context))
             } catch (e: Exception) {
                 android.util.Log.e("CameraController", "No se pudo inicializar la cámara", e)
@@ -182,6 +188,10 @@ class CameraController(
         val baseSelector = CameraSelector.Builder()
             .requireLensFacing(currentLensFacing)
             .build()
+        if (!runCatching { provider.hasCamera(baseSelector) }.getOrDefault(true)) {
+            onCameraError("Este dispositivo no tiene la cámara seleccionada")
+            return
+        }
 
         // Choose Vendor Extension only when appropriate and NOT using custom GL filter
         val requestedExtMode = when {
@@ -273,7 +283,8 @@ class CameraController(
             camera = try {
                 onGlEffectFallback(false)
                 provider.bindToLifecycle(lifecycleOwner, effectiveSelector, groupWithEffect)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                android.util.Log.w("CameraController", "Reintentando sin efecto GL (video)", e)
                 onGlEffectFallback(true)
                 val fallbackGroup = buildUseCaseGroup(
                     previewView = previewView,
@@ -281,7 +292,7 @@ class CameraController(
                     previewUseCase = builtPreview,
                     videoUseCase = builtVideoCapture,
                 )
-                provider.bindToLifecycle(lifecycleOwner, effectiveSelector, fallbackGroup)
+                bindOrReport(provider, lifecycleOwner, effectiveSelector, fallbackGroup)
             }
         } else {
             videoCapture = null
@@ -337,7 +348,8 @@ class CameraController(
             camera = try {
                 onGlEffectFallback(!useEffect && isFilterEffectNeeded)
                 provider.bindToLifecycle(lifecycleOwner, effectiveSelector, groupWithEffect)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                android.util.Log.w("CameraController", "Reintentando sin análisis/efecto", e)
                 // Retry without ImageAnalysis or without CameraEffect if device has stream limits
                 onGlEffectFallback(isFilterEffectNeeded)
                 val fallbackGroup = buildUseCaseGroup(
@@ -348,7 +360,7 @@ class CameraController(
                     analysisUseCase = null,
                 )
                 imageAnalysis = null
-                provider.bindToLifecycle(lifecycleOwner, effectiveSelector, fallbackGroup)
+                bindOrReport(provider, lifecycleOwner, effectiveSelector, fallbackGroup)
             }
         }
 
@@ -361,6 +373,20 @@ class CameraController(
                 onZoomUpdated(state.zoomRatio)
             }
         }
+    }
+
+    /** Último intento de enlace: si falla, avisa al usuario en vez de cerrar la app. */
+    private fun bindOrReport(
+        provider: ProcessCameraProvider,
+        owner: LifecycleOwner,
+        selector: CameraSelector,
+        group: UseCaseGroup,
+    ): Camera? = try {
+        provider.bindToLifecycle(owner, selector, group)
+    } catch (e: Exception) {
+        android.util.Log.e("CameraController", "No se pudo enlazar la cámara", e)
+        onCameraError("No se pudo iniciar la cámara")
+        null
     }
 
     private fun buildUseCaseGroup(
@@ -580,6 +606,7 @@ class CameraController(
         motionPhotoActive: Boolean,
         keepOriginalCopy: Boolean,
         shutterSoundEnabled: Boolean,
+        selfieSmoothing: Boolean = false,
     ) {
         val capture = imageCapture ?: run {
             onPhotoSaved(null, false, "La cámara aún no está lista")
@@ -621,6 +648,7 @@ class CameraController(
                                 processingMode = processingMode,
                                 motionFrames = null,
                                 keepOriginalCopy = keepOriginalCopy,
+                                selfieSmoothing = selfieSmoothing,
                             )
                             onPhotoSaved(jpegUri ?: outputFileResults.savedUri, false, null)
                         }
@@ -671,6 +699,7 @@ class CameraController(
                     processingMode = processingMode,
                     motionFrames = readyFrames,
                     keepOriginalCopy = keepOriginalCopy,
+                    selfieSmoothing = selfieSmoothing,
                 )
                 onPhotoSaved(uri, !readyFrames.isNullOrEmpty(), null)
             }
@@ -714,6 +743,7 @@ class CameraController(
         processingMode: SensorProcessingMode,
         motionFrames: List<android.graphics.Bitmap>?,
         keepOriginalCopy: Boolean,
+        selfieSmoothing: Boolean,
     ): Uri? = withContext(Dispatchers.IO) {
         try {
             val isFiltered = !filter.isIdentity()
@@ -732,8 +762,17 @@ class CameraController(
                 )
             }
 
-            val shouldMirror = currentLensFacing == CameraSelector.LENS_FACING_FRONT && currentSaveMirrored
-            val stillBytes = prepareProcessedJpegBytes(tempJpeg, filter, shouldMirror)
+            val isFront = currentLensFacing == CameraSelector.LENS_FACING_FRONT
+            val shouldMirror = isFront && currentSaveMirrored
+            val shouldSmooth = isFront && selfieSmoothing
+            // Solo se re-codifica cuando hay algo que aplicar; si no, se conserva el JPEG original
+            // del sensor (sin pérdida de calidad y con su orientación EXIF intacta).
+            val needsReencode = hasMotion || isFiltered || shouldMirror || shouldSmooth
+            val stillBytes = if (needsReencode) {
+                prepareProcessedJpegBytes(tempJpeg, filter, shouldMirror, shouldSmooth)
+            } else {
+                tempJpeg.readBytes()
+            }
 
             if (hasMotion && motionFrames != null) {
                 val motionBytes = MotionPhotoMuxer.encodeAndMuxMotionPhoto(
@@ -759,7 +798,7 @@ class CameraController(
                     filterName = filter.name,
                     processingModeLabel = processingMode.title,
                     isMotionPhoto = false,
-                    forceNormalOrientation = true,
+                    forceNormalOrientation = needsReencode,
                 )
             }
         } finally {
@@ -771,6 +810,7 @@ class CameraController(
         jpegFile: File,
         filter: FilterConfig,
         mirror: Boolean,
+        smoothSelfie: Boolean,
     ): ByteArray {
         val rawBytes = jpegFile.readBytes()
         val orientation = try {
@@ -786,7 +826,7 @@ class CameraController(
         var currentBmp = ImageFilterRenderer.rotateBitmapIfNeeded(decoded, orientation)
         if (currentBmp !== decoded) decoded.recycle()
 
-        if (currentLensFacing == CameraSelector.LENS_FACING_FRONT) {
+        if (smoothSelfie) {
             val smoothed = ImageFilterRenderer.applySelfieInstagramSmoothing(currentBmp)
             if (smoothed !== currentBmp) currentBmp.recycle()
             currentBmp = smoothed

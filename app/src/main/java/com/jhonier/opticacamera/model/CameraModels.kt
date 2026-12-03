@@ -117,7 +117,7 @@ data class CameraTelemetry(
         val ns = exposureTimeNs ?: return "Auto"
         val sec = ns / 1_000_000_000.0
         return if (sec >= 0.5) {
-            String.format("%.1fs", sec)
+            String.format(java.util.Locale.US, "%.1fs", sec)
         } else {
             val denom = (1.0 / sec).toInt().coerceAtLeast(1)
             "1/${denom}s"
