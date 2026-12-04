@@ -401,4 +401,77 @@ object ImageFilterRenderer {
 
         return finalOutput
     }
+
+    /**
+     * Aplica desenfoque de profundidad fotográfico estilo Disk Bokeh (apertura f/1.4 - f/2.8)
+     * en imágenes estáticas capturadas utilizando la máscara de segmentación de sujeto.
+     */
+    fun applyPortraitBokehToBitmap(
+        source: Bitmap,
+        maskBitmap: Bitmap?,
+        blurIntensity: Float = 0.7f,
+    ): Bitmap {
+        if (maskBitmap == null || blurIntensity <= 0.05f) return source
+
+        val width = source.width
+        val height = source.height
+        if (width <= 0 || height <= 0) return source
+
+        // Escalar máscara a las dimensiones de la imagen completa
+        val scaledMask = if (maskBitmap.width != width || maskBitmap.height != height) {
+            Bitmap.createScaledBitmap(maskBitmap, width, height, true)
+        } else {
+            maskBitmap
+        }
+
+        // Crear versión con desenfoque Disk Bokeh para el fondo
+        val maxDim = maxOf(width, height)
+        val scaleFactor = (0.25f * blurIntensity).coerceIn(0.12f, 0.40f)
+        val smallW = (width * scaleFactor).toInt().coerceAtLeast(1)
+        val smallH = (height * scaleFactor).toInt().coerceAtLeast(1)
+
+        val smallSource = Bitmap.createScaledBitmap(source, smallW, smallH, true)
+        val blurredSmall = Bitmap.createScaledBitmap(smallSource, smallW, smallH, true)
+
+        // Resaltar círculos de confusión (luces especulares) en el fondo desenfocado
+        val canvasBokeh = Canvas(blurredSmall)
+        val specularPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+            alpha = (blurIntensity * 60f).toInt().coerceIn(10, 80)
+        }
+        canvasBokeh.drawBitmap(smallSource, 0f, 0f, specularPaint)
+        smallSource.recycle()
+
+        val blurredFull = Bitmap.createScaledBitmap(blurredSmall, width, height, true)
+        blurredSmall.recycle()
+
+        // Fusión guiada por la máscara de segmentación (sujeto nítido vs fondo bokeh)
+        val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvasOutput = Canvas(output)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+        // Dibujar primero el fondo desenfocado
+        canvasOutput.drawBitmap(blurredFull, 0f, 0f, paint)
+        blurredFull.recycle()
+
+        // Recortar y dibujar el sujeto nítido encima según la máscara
+        val subjectBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvasSubject = Canvas(subjectBitmap)
+
+        canvasSubject.drawBitmap(source, 0f, 0f, paint)
+        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        }
+        canvasSubject.drawBitmap(scaledMask, 0f, 0f, maskPaint)
+
+        canvasOutput.drawBitmap(subjectBitmap, 0f, 0f, paint)
+        subjectBitmap.recycle()
+
+        if (scaledMask !== maskBitmap) {
+            scaledMask.recycle()
+        }
+
+        return output
+    }
 }
+

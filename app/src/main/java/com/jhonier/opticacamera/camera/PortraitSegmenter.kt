@@ -1,0 +1,114 @@
+package com.jhonier.opticacamera.camera
+
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import androidx.annotation.OptIn
+import androidx.camera.core.ExperimentalGetImage
+import androidx.camera.core.ImageProxy
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.segmentation.Segmentation
+import com.google.mlkit.vision.segmentation.Segmenter
+import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import java.util.concurrent.atomic.AtomicBoolean
+
+class PortraitSegmenter {
+
+    private val segmenter: Segmenter by lazy {
+        val options = SelfieSegmenterOptions.Builder()
+            .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)
+            .enableRawSizeMask()
+            .build()
+
+
+        Segmentation.getClient(options)
+    }
+
+    private val isProcessing = AtomicBoolean(false)
+
+    @Volatile
+    var lastMaskBitmap: Bitmap? = null
+        private set
+
+    @OptIn(ExperimentalGetImage::class)
+    fun processImageProxy(
+        imageProxy: ImageProxy,
+        isFrontCamera: Boolean,
+        onMaskUpdated: (Bitmap) -> Unit,
+    ) {
+        val mediaImage = imageProxy.image
+        if (mediaImage == null || isProcessing.get()) {
+            imageProxy.close()
+            return
+        }
+
+        isProcessing.set(true)
+        val rotationDegrees = imageProxy.imageInfo.rotationDegrees
+        val inputImage = InputImage.fromMediaImage(mediaImage, rotationDegrees)
+
+        segmenter.process(inputImage)
+            .addOnSuccessListener { segmentationMask ->
+                try {
+                    val maskWidth = segmentationMask.width
+                    val maskHeight = segmentationMask.height
+                    val floatBuffer: FloatBuffer = segmentationMask.buffer.asFloatBuffer()
+                    floatBuffer.rewind()
+
+                    val rawMask = Bitmap.createBitmap(maskWidth, maskHeight, Bitmap.Config.ARGB_8888)
+                    val pixels = IntArray(maskWidth * maskHeight)
+
+                    var index = 0
+                    while (floatBuffer.hasRemaining()) {
+                        val confidence = floatBuffer.get().coerceIn(0f, 1f)
+                        val alpha = (confidence * 255f).toInt()
+                        // R, G, B = 255, A = alpha (mask image)
+                        pixels[index] = (alpha shl 24) or 0x00FFFFFF
+                        index++
+                    }
+                    rawMask.setPixels(pixels, 0, maskWidth, 0, 0, maskWidth, maskHeight)
+
+                    // Post-process rotation & horizontal flip if front camera
+                    val matrix = Matrix()
+                    if (isFrontCamera) {
+                        matrix.postScale(-1f, 1f, maskWidth / 2f, maskHeight / 2f)
+                    }
+
+                    val orientedMask = if (!matrix.isIdentity) {
+                        val transformed = Bitmap.createBitmap(
+                            rawMask, 0, 0, maskWidth, maskHeight, matrix, true
+                        )
+                        if (transformed !== rawMask) rawMask.recycle()
+                        transformed
+                    } else {
+                        rawMask
+                    }
+
+                    val oldMask = lastMaskBitmap
+                    lastMaskBitmap = orientedMask
+                    oldMask?.recycle()
+
+                    onMaskUpdated(orientedMask)
+                } catch (e: Exception) {
+                    android.util.Log.e("PortraitSegmenter", "Error procesando máscara de segmentación", e)
+                } finally {
+                    isProcessing.set(false)
+                    imageProxy.close()
+                }
+            }
+            .addOnFailureListener { e ->
+                android.util.Log.w("PortraitSegmenter", "Fallo al procesar selfie segmenter", e)
+                isProcessing.set(false)
+                imageProxy.close()
+            }
+    }
+
+    fun close() {
+        try {
+            segmenter.close()
+        } catch (_: Exception) {}
+        lastMaskBitmap?.recycle()
+        lastMaskBitmap = null
+    }
+}

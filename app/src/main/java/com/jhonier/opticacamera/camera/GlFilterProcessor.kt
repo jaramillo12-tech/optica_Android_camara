@@ -1,5 +1,6 @@
 package com.jhonier.opticacamera.camera
 
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.opengl.EGL14
 import android.opengl.EGLConfig
@@ -8,6 +9,7 @@ import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
+import android.opengl.GLUtils
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.Surface
@@ -54,6 +56,30 @@ class GlFilterProcessor(
     @Volatile
     var isFrontCamera: Boolean = false
 
+    @Volatile
+    var isPortraitMode: Boolean = false
+
+    @Volatile
+    var portraitBlurRadius: Float = 0.65f
+
+    private var pendingMaskBitmap: Bitmap? = null
+
+    fun updateSegmentationMask(bitmap: Bitmap) {
+        glHandler.post {
+            if (isReleased) return@post
+            val copy = try {
+                bitmap.copy(Bitmap.Config.ARGB_8888, false)
+            } catch (_: Exception) {
+                null
+            }
+            if (copy != null) {
+                val old = pendingMaskBitmap
+                pendingMaskBitmap = copy
+                old?.recycle()
+            }
+        }
+    }
+
     private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
     private var eglConfig: EGLConfig? = null
@@ -61,6 +87,7 @@ class GlFilterProcessor(
 
     private var programId: Int = 0
     private var oesTextureId: Int = 0
+    private var maskTextureId: Int = 0
     private var inputSurfaceTexture: SurfaceTexture? = null
     private var inputSurface: Surface? = null
 
@@ -102,6 +129,10 @@ class GlFilterProcessor(
     private var aTexCoordLoc = -1
     private var uTexMatrixLoc = -1
     private var uTextureLoc = -1
+    private var uMaskTextureLoc = -1
+    private var uIsPortraitLoc = -1
+    private var uPortraitBlurLoc = -1
+    private var uTexelSizeLoc = -1
     private var uBrightnessLoc = -1
     private var uContrastLoc = -1
     private var uSaturationLoc = -1
@@ -129,9 +160,11 @@ class GlFilterProcessor(
             oesTextureId = 0
         }
 
-        val texIds = IntArray(1)
-        GLES20.glGenTextures(1, texIds, 0)
+        val texIds = IntArray(2)
+        GLES20.glGenTextures(2, texIds, 0)
         oesTextureId = texIds[0]
+        maskTextureId = texIds[1]
+
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTextureId)
         GLES20.glTexParameteri(
             GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
@@ -153,6 +186,12 @@ class GlFilterProcessor(
             GLES20.GL_TEXTURE_WRAP_T,
             GLES20.GL_CLAMP_TO_EDGE
         )
+
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTextureId)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
 
         val st = SurfaceTexture(oesTextureId).apply {
             setDefaultBufferSize(request.resolution.width, request.resolution.height)
@@ -214,6 +253,15 @@ class GlFilterProcessor(
 
         if (outputSurfaces.isEmpty() || programId == 0 || oesTextureId == 0) return
 
+        // Upload mask bitmap if pending
+        val maskBmp = pendingMaskBitmap
+        if (maskBmp != null && !maskBmp.isRecycled) {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTextureId)
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, maskBmp, 0)
+            maskBmp.recycle()
+            pendingMaskBitmap = null
+        }
+
         val filter = activeFilter
         val elapsedSec = ((System.currentTimeMillis() - startTimeMs) % 60_000L) / 1000f
 
@@ -225,10 +273,19 @@ class GlFilterProcessor(
             GLES20.glViewport(0, 0, size.width, size.height)
 
             GLES20.glUseProgram(programId)
+
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTextureId)
             GLES20.glUniform1i(uTextureLoc, 0)
+
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTextureId)
+            GLES20.glUniform1i(uMaskTextureLoc, 1)
+
             GLES20.glUniformMatrix4fv(uTexMatrixLoc, 1, false, outputTransform, 0)
+            GLES20.glUniform1f(uIsPortraitLoc, if (isPortraitMode) 1f else 0f)
+            GLES20.glUniform1f(uPortraitBlurLoc, portraitBlurRadius)
+            GLES20.glUniform2f(uTexelSizeLoc, 1f / size.width.toFloat(), 1f / size.height.toFloat())
 
             GLES20.glUniform1f(uBrightnessLoc, filter.brightness)
             GLES20.glUniform1f(uContrastLoc, filter.contrast)
@@ -314,6 +371,10 @@ class GlFilterProcessor(
             aTexCoordLoc = GLES20.glGetAttribLocation(programId, "aTexCoord")
             uTexMatrixLoc = GLES20.glGetUniformLocation(programId, "uTexMatrix")
             uTextureLoc = GLES20.glGetUniformLocation(programId, "uTexture")
+            uMaskTextureLoc = GLES20.glGetUniformLocation(programId, "uMaskTexture")
+            uIsPortraitLoc = GLES20.glGetUniformLocation(programId, "uIsPortrait")
+            uPortraitBlurLoc = GLES20.glGetUniformLocation(programId, "uPortraitBlur")
+            uTexelSizeLoc = GLES20.glGetUniformLocation(programId, "uTexelSize")
             uBrightnessLoc = GLES20.glGetUniformLocation(programId, "uBrightness")
             uContrastLoc = GLES20.glGetUniformLocation(programId, "uContrast")
             uSaturationLoc = GLES20.glGetUniformLocation(programId, "uSaturation")
@@ -389,6 +450,10 @@ class GlFilterProcessor(
                 if (oesTextureId != 0) {
                     GLES20.glDeleteTextures(1, intArrayOf(oesTextureId), 0)
                     oesTextureId = 0
+                }
+                if (maskTextureId != 0) {
+                    GLES20.glDeleteTextures(1, intArrayOf(maskTextureId), 0)
+                    maskTextureId = 0
                 }
                 if (programId != 0) {
                     GLES20.glDeleteProgram(programId)
@@ -470,6 +535,11 @@ class GlFilterProcessor(
             varying vec2 vTexCoord;
             varying vec2 vScreenUv;
             uniform samplerExternalOES uTexture;
+            uniform sampler2D uMaskTexture;
+            uniform float uIsPortrait;
+            uniform float uPortraitBlur;
+            uniform vec2 uTexelSize;
+
             uniform float uBrightness;
             uniform float uContrast;
             uniform float uSaturation;
@@ -487,11 +557,60 @@ class GlFilterProcessor(
                 return fract(sin(dot(co.xy, vec2(12.9898, 78.233))) * 43758.5453);
             }
 
-            void main() {
-                vec4 tex = texture2D(uTexture, vTexCoord);
-                vec3 col = tex.rgb;
+            float jointBilateralMask(vec2 uv, vec3 centerColor) {
+                float rawMask = texture2D(uMaskTexture, vScreenUv).a;
+                if (uIsPortrait < 0.5) return 1.0;
 
-                // Direct Flash Hit (radial subject illumination + specular sheen + filmic rolloff)
+                float totalWeight = 1.0;
+                float filteredMask = rawMask;
+                vec2 off = uTexelSize * 2.5;
+
+                vec2 offsets[4];
+                offsets[0] = vec2(-off.x, -off.y);
+                offsets[1] = vec2( off.x, -off.y);
+                offsets[2] = vec2(-off.x,  off.y);
+                offsets[3] = vec2( off.x,  off.y);
+
+                for (int i = 0; i < 4; i++) {
+                    vec2 sampleUv = clamp(uv + offsets[i], vec2(0.0), vec2(1.0));
+                    vec3 sampleColor = texture2D(uTexture, sampleUv).rgb;
+                    float sampleMask = texture2D(uMaskTexture, clamp(vScreenUv + offsets[i], vec2(0.0), vec2(1.0))).a;
+
+                    float colorDiff = length(centerColor - sampleColor);
+                    float colorWeight = exp(-colorDiff * 5.0);
+
+                    filteredMask += sampleMask * colorWeight;
+                    totalWeight += colorWeight;
+                }
+
+                return clamp(filteredMask / totalWeight, 0.0, 1.0);
+            }
+
+            vec3 dualKawaseBlur(vec2 uv, float radius) {
+                vec2 d = uTexelSize * (radius * 3.5 + 1.0);
+                vec3 col = texture2D(uTexture, uv).rgb * 4.0;
+
+                col += texture2D(uTexture, uv + vec2(-d.x, -d.y)).rgb;
+                col += texture2D(uTexture, uv + vec2( d.x, -d.y)).rgb;
+                col += texture2D(uTexture, uv + vec2(-d.x,  d.y)).rgb;
+                col += texture2D(uTexture, uv + vec2( d.x,  d.y)).rgb;
+
+                return col / 8.0;
+            }
+
+            void main() {
+                vec4 origTex = texture2D(uTexture, vTexCoord);
+                vec3 col = origTex.rgb;
+
+                if (uIsPortrait > 0.5) {
+                    float maskVal = jointBilateralMask(vTexCoord, col);
+                    if (maskVal < 0.99) {
+                        vec3 blurred = dualKawaseBlur(vTexCoord, uPortraitBlur);
+                        col = mix(blurred, col, maskVal);
+                    }
+                }
+
+                // Direct Flash Hit
                 if (uFlashPop > 0.001) {
                     vec2 flashCenter = vec2(0.5, 0.54);
                     vec2 delta = (vScreenUv - flashCenter) * vec2(1.0, 0.85);
@@ -511,7 +630,7 @@ class GlFilterProcessor(
                     col = min(col, 0.65) + over / (1.0 + over * 1.45);
                 }
 
-                // Analog Film Halation (warm glow around specular highlights)
+                // Analog Film Halation
                 if (uHalation > 0.001) {
                     vec2 off1 = vec2(0.0055, 0.0055);
                     vec2 off2 = vec2(0.0135, 0.0);
@@ -567,14 +686,14 @@ class GlFilterProcessor(
                     col = mix(col, sep, uSepia);
                 }
 
-                // Fade (linear matte lifted blacks, matches ImageFilterRenderer)
+                // Fade
                 if (uFade > 0.001) {
                     float fadeScale = 1.0 - uFade * 0.50;
                     float fadeLift = uFade * 0.30;
                     col = col * fadeScale + vec3(fadeLift);
                 }
 
-                // Vignette (elliptical smoothstep falloff, matches ImageFilterRenderer)
+                // Vignette
                 if (uVignette > 0.001) {
                     float dist = distance(vScreenUv, vec2(0.5, 0.5)) * 1.4142135;
                     float edgeStart = 0.42 - uVignette * 0.14;
@@ -582,14 +701,14 @@ class GlFilterProcessor(
                     col *= 1.0 - vig * (uVignette * 0.88);
                 }
 
-                // Film grain (consistent 2px film grain scale, matches ImageFilterRenderer)
+                // Film grain
                 if (uGrain > 0.001) {
                     vec2 grainCell = floor(gl_FragCoord.xy / 2.0);
                     float noise = (rand(grainCell * 0.37 + vec2(uTime * 13.7, uTime * 7.3)) - 0.5) * uGrain * 0.28;
                     col += vec3(noise);
                 }
 
-                gl_FragColor = vec4(clamp(col, 0.0, 1.0), tex.a);
+                gl_FragColor = vec4(clamp(col, 0.0, 1.0), origTex.a);
             }
         """
     }

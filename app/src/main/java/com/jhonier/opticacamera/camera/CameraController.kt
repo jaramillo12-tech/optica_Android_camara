@@ -90,8 +90,13 @@ class CameraController(
         onGlEffectFallback(true)
     }
     val motionRecorder = MotionPhotoRecorder()
+    val portraitSegmenter = PortraitSegmenter()
+
+    @Volatile
+    private var isUsingVendorExtension: Boolean = false
 
     private var cameraProvider: ProcessCameraProvider? = null
+
     private var extensionsManager: ExtensionsManager? = null
     private var camera: Camera? = null
     private var preview: Preview? = null
@@ -223,6 +228,8 @@ class CameraController(
         }
 
         val isUsingExtension = effectiveSelector !== baseSelector
+        isUsingVendorExtension = isUsingExtension
+        glFilterProcessor.isPortraitMode = (currentMode == CaptureMode.PORTRAIT && !isUsingExtension)
 
         val targetAspect = when (currentAspect) {
             AspectRatioMode.RATIO_16_9,
@@ -347,12 +354,28 @@ class CameraController(
                     .build().apply {
                         setAnalyzer(analysisExecutor, motionRecorder.analyzer)
                     }
+            } else if (currentMode == CaptureMode.PORTRAIT && !isUsingExtension) {
+                ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build().apply {
+                        setAnalyzer(analysisExecutor) { imageProxy ->
+                            portraitSegmenter.processImageProxy(
+                                imageProxy = imageProxy,
+                                isFrontCamera = currentLensFacing == CameraSelector.LENS_FACING_FRONT,
+                                onMaskUpdated = { maskBmp ->
+                                    glFilterProcessor.updateSegmentationMask(maskBmp)
+                                }
+                            )
+                        }
+                    }
             } else {
                 null
             }
             imageAnalysis = builtAnalysis
 
-            val useEffect = isFilterEffectNeeded && !isUsingExtension
+            val isPortraitSoftwareNeeded = currentMode == CaptureMode.PORTRAIT && !isUsingExtension
+            val useEffect = (isFilterEffectNeeded || isPortraitSoftwareNeeded) && !isUsingExtension
+
             val groupWithEffect = buildUseCaseGroup(
                 previewView = previewView,
                 useEffect = useEffect,
@@ -792,14 +815,15 @@ class CameraController(
                 )
             }
 
+            val isPortraitSoftware = currentMode == CaptureMode.PORTRAIT && !isUsingVendorExtension
             val isFront = currentLensFacing == CameraSelector.LENS_FACING_FRONT
             val shouldMirror = isFront && currentSaveMirrored
             val shouldSmooth = isFront && selfieSmoothing
             // Solo se re-codifica cuando hay algo que aplicar; si no, se conserva el JPEG original
             // del sensor (sin pérdida de calidad y con su orientación EXIF intacta).
-            val needsReencode = hasMotion || isFiltered || shouldMirror || shouldSmooth
+            val needsReencode = hasMotion || isFiltered || shouldMirror || shouldSmooth || isPortraitSoftware
             val stillBytes = if (needsReencode) {
-                prepareProcessedJpegBytes(tempJpeg, filter, shouldMirror, shouldSmooth)
+                prepareProcessedJpegBytes(tempJpeg, filter, shouldMirror, shouldSmooth, isPortraitSoftware)
             } else {
                 tempJpeg.readBytes()
             }
@@ -841,6 +865,7 @@ class CameraController(
         filter: FilterConfig,
         mirror: Boolean,
         smoothSelfie: Boolean,
+        isPortraitSoftware: Boolean,
     ): ByteArray {
         val rawBytes = jpegFile.readBytes()
         val orientation = try {
@@ -855,6 +880,13 @@ class CameraController(
         val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size) ?: return rawBytes
         var currentBmp = ImageFilterRenderer.rotateBitmapIfNeeded(decoded, orientation)
         if (currentBmp !== decoded) decoded.recycle()
+
+        if (isPortraitSoftware) {
+            val mask = portraitSegmenter.lastMaskBitmap
+            val portraitBmp = ImageFilterRenderer.applyPortraitBokehToBitmap(currentBmp, mask)
+            if (portraitBmp !== currentBmp) currentBmp.recycle()
+            currentBmp = portraitBmp
+        }
 
         if (smoothSelfie) {
             val smoothed = ImageFilterRenderer.applySelfieInstagramSmoothing(currentBmp)
@@ -880,6 +912,7 @@ class CameraController(
         currentBmp.recycle()
         return outStream.toByteArray()
     }
+
 
     fun startVideoRecording() {
         val vc = videoCapture ?: return
@@ -1007,9 +1040,11 @@ class CameraController(
         observedZoomLiveData?.removeObserver(zoomObserver)
         observedZoomLiveData = null
         motionRecorder.clear()
+        portraitSegmenter.close()
         glFilterProcessor.release()
         shutterSound?.release()
         cameraExecutor.shutdown()
         analysisExecutor.shutdown()
     }
+
 }
