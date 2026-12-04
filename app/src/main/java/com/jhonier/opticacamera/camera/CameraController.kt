@@ -882,12 +882,18 @@ class CameraController(
         var currentBmp = ImageFilterRenderer.rotateBitmapIfNeeded(decoded, orientation)
         if (currentBmp !== decoded) decoded.recycle()
 
+        // Aplicar pipeline de postprocesado profesional de imagen (Reducción de ruido YCbCr y Color Grading editorial)
+        val enhancedBmp = ProfessionalImageProcessor.enhanceCapturedBitmap(currentBmp, jpegFile, cachedStaticTelemetry.iso)
+        if (enhancedBmp !== currentBmp) currentBmp.recycle()
+        currentBmp = enhancedBmp
+
         if (isPortraitSoftware) {
             val mask = portraitSegmenter.lastMaskBitmap
             val portraitBmp = ImageFilterRenderer.applyPortraitBokehToBitmap(currentBmp, mask)
             if (portraitBmp !== currentBmp) currentBmp.recycle()
             currentBmp = portraitBmp
         }
+
 
         if (smoothSelfie) {
             val smoothed = ImageFilterRenderer.applySelfieInstagramSmoothing(currentBmp)
