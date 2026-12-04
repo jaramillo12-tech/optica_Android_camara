@@ -207,13 +207,14 @@ class CameraController(
             return
         }
 
-        // Choose Vendor Extension only when appropriate and NOT using custom GL filter
+        // Choose Vendor Extension only when appropriate (never for front camera portrait due to lack of vendor support) and NOT using custom GL filter
         val requestedExtMode = when {
             currentMode == CaptureMode.NIGHT -> ExtensionMode.NIGHT
-            currentMode == CaptureMode.PORTRAIT -> ExtensionMode.BOKEH
+            currentMode == CaptureMode.PORTRAIT && currentLensFacing == CameraSelector.LENS_FACING_BACK -> ExtensionMode.BOKEH
             currentMode == CaptureMode.PHOTO && currentProcessing == SensorProcessingMode.HDR_SHARP -> ExtensionMode.HDR
             else -> ExtensionMode.NONE
         }
+
 
         val extManager = extensionsManager
         val effectiveSelector = if (

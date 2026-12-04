@@ -411,7 +411,8 @@ object ImageFilterRenderer {
         maskBitmap: Bitmap?,
         blurIntensity: Float = 0.7f,
     ): Bitmap {
-        if (maskBitmap == null || blurIntensity <= 0.05f) return source
+        if (maskBitmap == null || maskBitmap.isRecycled || blurIntensity <= 0.05f) return source
+
 
         val width = source.width
         val height = source.height

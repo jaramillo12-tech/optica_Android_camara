@@ -60,7 +60,7 @@ class GlFilterProcessor(
     var isPortraitMode: Boolean = false
 
     @Volatile
-    var portraitBlurRadius: Float = 0.65f
+    var portraitBlurRadius: Float = 0.85f
 
     private var pendingMaskBitmap: Bitmap? = null
 
@@ -253,7 +253,6 @@ class GlFilterProcessor(
 
         if (outputSurfaces.isEmpty() || programId == 0 || oesTextureId == 0) return
 
-        // Upload mask bitmap if pending
         val maskBmp = pendingMaskBitmap
         if (maskBmp != null && !maskBmp.isRecycled) {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTextureId)
@@ -558,12 +557,12 @@ class GlFilterProcessor(
             }
 
             float jointBilateralMask(vec2 uv, vec3 centerColor) {
-                float rawMask = texture2D(uMaskTexture, vScreenUv).a;
+                float rawMask = texture2D(uMaskTexture, uv).a;
                 if (uIsPortrait < 0.5) return 1.0;
 
                 float totalWeight = 1.0;
                 float filteredMask = rawMask;
-                vec2 off = uTexelSize * 2.5;
+                vec2 off = uTexelSize * 3.0;
 
                 vec2 offsets[4];
                 offsets[0] = vec2(-off.x, -off.y);
@@ -574,10 +573,10 @@ class GlFilterProcessor(
                 for (int i = 0; i < 4; i++) {
                     vec2 sampleUv = clamp(uv + offsets[i], vec2(0.0), vec2(1.0));
                     vec3 sampleColor = texture2D(uTexture, sampleUv).rgb;
-                    float sampleMask = texture2D(uMaskTexture, clamp(vScreenUv + offsets[i], vec2(0.0), vec2(1.0))).a;
+                    float sampleMask = texture2D(uMaskTexture, sampleUv).a;
 
                     float colorDiff = length(centerColor - sampleColor);
-                    float colorWeight = exp(-colorDiff * 5.0);
+                    float colorWeight = exp(-colorDiff * 4.0);
 
                     filteredMask += sampleMask * colorWeight;
                     totalWeight += colorWeight;
@@ -587,7 +586,7 @@ class GlFilterProcessor(
             }
 
             vec3 dualKawaseBlur(vec2 uv, float radius) {
-                vec2 d = uTexelSize * (radius * 3.5 + 1.0);
+                vec2 d = uTexelSize * (radius * 4.5 + 1.0);
                 vec3 col = texture2D(uTexture, uv).rgb * 4.0;
 
                 col += texture2D(uTexture, uv + vec2(-d.x, -d.y)).rgb;
@@ -604,7 +603,7 @@ class GlFilterProcessor(
 
                 if (uIsPortrait > 0.5) {
                     float maskVal = jointBilateralMask(vTexCoord, col);
-                    if (maskVal < 0.99) {
+                    if (maskVal < 0.98) {
                         vec3 blurred = dualKawaseBlur(vTexCoord, uPortraitBlur);
                         col = mix(blurred, col, maskVal);
                     }
@@ -664,10 +663,10 @@ class GlFilterProcessor(
                 // Brightness
                 col += vec3(uBrightness);
 
-                // Contrast around midpoint
+                // Contrast
                 col = (col - 0.5) * uContrast + 0.5;
 
-                // Temperature (warm/cool) & Tint (green/magenta)
+                // Temperature & Tint
                 col.r += uTemperature * 0.14 + uTint * 0.06;
                 col.g -= uTint * 0.10;
                 col.b -= uTemperature * 0.16 - uTint * 0.06;
@@ -676,7 +675,7 @@ class GlFilterProcessor(
                 float luma = dot(clamp(col, 0.0, 1.0), vec3(0.2126, 0.7152, 0.0722));
                 col = mix(vec3(luma), col, uSaturation);
 
-                // Sepia tone blend
+                // Sepia
                 if (uSepia > 0.001) {
                     vec3 sep = vec3(
                         dot(col, vec3(0.393, 0.769, 0.189)),

@@ -9,8 +9,6 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.Segmentation
 import com.google.mlkit.vision.segmentation.Segmenter
 import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -21,16 +19,25 @@ class PortraitSegmenter {
             .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)
             .enableRawSizeMask()
             .build()
-
-
         Segmentation.getClient(options)
     }
 
     private val isProcessing = AtomicBoolean(false)
+    private var cachedMaskBitmap: Bitmap? = null
 
-    @Volatile
-    var lastMaskBitmap: Bitmap? = null
-        private set
+    val lastMaskBitmap: Bitmap?
+        get() = synchronized(this) {
+            val bmp = cachedMaskBitmap
+            if (bmp != null && !bmp.isRecycled) {
+                try {
+                    bmp.copy(Bitmap.Config.ARGB_8888, false)
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
+        }
 
     @OptIn(ExperimentalGetImage::class)
     fun processImageProxy(
@@ -63,13 +70,11 @@ class PortraitSegmenter {
                     while (floatBuffer.hasRemaining()) {
                         val confidence = floatBuffer.get().coerceIn(0f, 1f)
                         val alpha = (confidence * 255f).toInt()
-                        // R, G, B = 255, A = alpha (mask image)
                         pixels[index] = (alpha shl 24) or 0x00FFFFFF
                         index++
                     }
                     rawMask.setPixels(pixels, 0, maskWidth, 0, 0, maskWidth, maskHeight)
 
-                    // Post-process rotation & horizontal flip if front camera
                     val matrix = Matrix()
                     if (isFrontCamera) {
                         matrix.postScale(-1f, 1f, maskWidth / 2f, maskHeight / 2f)
@@ -85,20 +90,25 @@ class PortraitSegmenter {
                         rawMask
                     }
 
-                    val oldMask = lastMaskBitmap
-                    lastMaskBitmap = orientedMask
-                    oldMask?.recycle()
+                    val safeCopy = orientedMask.copy(Bitmap.Config.ARGB_8888, false)
+                    synchronized(this) {
+                        val old = cachedMaskBitmap
+                        cachedMaskBitmap = safeCopy
+                        old?.recycle()
+                    }
+                    orientedMask.recycle()
+                    rawMask.recycle()
 
-                    onMaskUpdated(orientedMask)
+                    onMaskUpdated(safeCopy)
                 } catch (e: Exception) {
-                    android.util.Log.e("PortraitSegmenter", "Error procesando máscara de segmentación", e)
+                    android.util.Log.e("PortraitSegmenter", "Error procesando máscara", e)
                 } finally {
                     isProcessing.set(false)
                     imageProxy.close()
                 }
             }
             .addOnFailureListener { e ->
-                android.util.Log.w("PortraitSegmenter", "Fallo al procesar selfie segmenter", e)
+                android.util.Log.w("PortraitSegmenter", "Fallo al procesar segmenter", e)
                 isProcessing.set(false)
                 imageProxy.close()
             }
@@ -108,7 +118,9 @@ class PortraitSegmenter {
         try {
             segmenter.close()
         } catch (_: Exception) {}
-        lastMaskBitmap?.recycle()
-        lastMaskBitmap = null
+        synchronized(this) {
+            cachedMaskBitmap?.recycle()
+            cachedMaskBitmap = null
+        }
     }
 }
