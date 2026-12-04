@@ -45,15 +45,22 @@ class PortraitSegmenter {
         isFrontCamera: Boolean,
         onMaskUpdated: (Bitmap) -> Unit,
     ) {
-        val mediaImage = imageProxy.image
+        val mediaImage = runCatching { imageProxy.image }.getOrNull()
         if (mediaImage == null || isProcessing.get()) {
-            imageProxy.close()
+            runCatching { imageProxy.close() }
             return
         }
 
         isProcessing.set(true)
-        val rotationDegrees = imageProxy.imageInfo.rotationDegrees
-        val inputImage = InputImage.fromMediaImage(mediaImage, rotationDegrees)
+        val rotationDegrees = runCatching { imageProxy.imageInfo.rotationDegrees }.getOrDefault(0)
+
+        val inputImage = try {
+            InputImage.fromMediaImage(mediaImage, rotationDegrees)
+        } catch (e: Exception) {
+            isProcessing.set(false)
+            runCatching { imageProxy.close() }
+            return
+        }
 
         segmenter.process(inputImage)
             .addOnSuccessListener { segmentationMask ->
@@ -104,13 +111,13 @@ class PortraitSegmenter {
                     android.util.Log.e("PortraitSegmenter", "Error procesando máscara", e)
                 } finally {
                     isProcessing.set(false)
-                    imageProxy.close()
+                    runCatching { imageProxy.close() }
                 }
             }
             .addOnFailureListener { e ->
                 android.util.Log.w("PortraitSegmenter", "Fallo al procesar segmenter", e)
                 isProcessing.set(false)
-                imageProxy.close()
+                runCatching { imageProxy.close() }
             }
     }
 

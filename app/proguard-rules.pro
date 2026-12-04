@@ -12,3 +12,9 @@
 # Compose keep rules
 -keep class androidx.compose.** { *; }
 
+# ML Kit Selfie Segmentation keep rules
+-keep class com.google.mlkit.** { *; }
+-keep interface com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+
+
