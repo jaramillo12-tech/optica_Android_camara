@@ -1,4 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
+
 
 plugins {
   alias(libs.plugins.android.application)
@@ -30,11 +32,17 @@ android {
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      val localProps = Properties().apply {
+        val f = rootProject.file("local.properties")
+        if (f.exists()) {
+          f.inputStream().use { load(it) }
+        }
+      }
+      val keystorePath = System.getenv("KEYSTORE_PATH") ?: localProps.getProperty("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
       storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      storePassword = System.getenv("STORE_PASSWORD") ?: localProps.getProperty("STORE_PASSWORD")
+      keyAlias = localProps.getProperty("KEY_ALIAS") ?: "upload"
+      keyPassword = System.getenv("KEY_PASSWORD") ?: localProps.getProperty("KEY_PASSWORD")
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
@@ -50,9 +58,10 @@ android {
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      // Se firma con la llave de subida si existe; si no, usa firma debug para que el APK generado sea válido y instalable.
-      if (signingConfigs.getByName("release").storeFile?.exists() == true) {
-        signingConfig = signingConfigs.getByName("release")
+      // Se firma con la llave de subida si existe y tiene contraseña; si no, usa firma debug.
+      val relConfig = signingConfigs.getByName("release")
+      if (relConfig.storeFile?.exists() == true && !relConfig.storePassword.isNullOrEmpty()) {
+        signingConfig = relConfig
       } else if (file("${rootDir}/debug.keystore").exists()) {
         signingConfig = signingConfigs.getByName("debugConfig")
       } else {
